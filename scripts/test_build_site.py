@@ -1,10 +1,17 @@
 from pathlib import Path
+import importlib.util
+import json
+import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location("build_site", ROOT / "scripts/build-site.py")
+build_site = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(build_site)
 
 
 class BuildSiteTest(unittest.TestCase):
@@ -84,7 +91,7 @@ class BuildSiteTest(unittest.TestCase):
             with self.subTest(accent=accent):
                 self.assertIn(accent, self.markdown)
 
-    def test_robots_allows_normal_crawling_without_claiming_a_sitemap(self):
+    def test_robots_allows_normal_crawling_and_points_to_the_sitemap(self):
         robots = (ROOT / "dist/robots.txt").read_text(encoding="utf-8")
         groups = []
         current_group = None
@@ -109,7 +116,40 @@ class BuildSiteTest(unittest.TestCase):
         for group in groups:
             for directive, value in group["directives"]:
                 self.assertFalse(directive == "disallow" and value)
-        self.assertFalse(any(line.lower().startswith("sitemap:") for line in robots.splitlines()))
+        self.assertIn("Sitemap: https://vecinoclub.cl/sitemap.xml", robots.splitlines())
+
+    def test_sitemap_lists_every_html_page(self):
+        sitemap = (ROOT / "dist/sitemap.xml").read_text(encoding="utf-8")
+        self.assertEqual(
+            re.findall(r"<loc>([^<]+)</loc>", sitemap),
+            ["https://vecinoclub.cl/", "https://vecinoclub.cl/contacto"],
+        )
+
+    def test_landing_describes_vecinoclub_in_json_ld_without_confusion_with_neighbourhood_apps(self):
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        block = re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S).group(1)
+        graph = {node["@type"]: node for node in json.loads(block)["@graph"]}
+        self.assertEqual(graph["Organization"]["url"], "https://vecinoclub.cl/")
+        self.assertEqual(graph["SoftwareApplication"]["publisher"], {"@id": graph["Organization"]["@id"]})
+        self.assertIn("No es una app de juntas de vecinos", graph["SoftwareApplication"]["disambiguatingDescription"])
+
+    def test_pages_that_opt_in_are_listed_in_llms_txt_and_the_sitemap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "index.html").write_text('<meta property="og:url" content="https://vecinoclub.cl/">', encoding="utf-8")
+            (root / "contacto.html").write_text("<title>Contacto | VecinoClub</title>", encoding="utf-8")
+            (root / "puntos-duplicados.html").write_text(
+                '<title>Cómo evitar puntos duplicados | VecinoClub</title>'
+                '<meta name="description" content="Cada registro lleva una clave de idempotencia.">'
+                "<main data-llms-content></main>",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                build_site.make_pages_section(root),
+                "## Páginas\n\n- [Cómo evitar puntos duplicados](https://vecinoclub.cl/puntos-duplicados): "
+                "Cada registro lleva una clave de idempotencia.\n",
+            )
+            self.assertIn("https://vecinoclub.cl/puntos-duplicados", build_site.make_sitemap(root))
 
 
 if __name__ == "__main__":

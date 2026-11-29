@@ -1,7 +1,9 @@
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+import re
 import shutil
+from xml.sax.saxutils import escape
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -160,18 +162,54 @@ def make_markdown():
     return "\n".join(lines).strip() + "\n"
 
 
+def site_url(root=ROOT):
+    match = re.search(r'<meta property="og:url" content="([^"]+)"', (root / "index.html").read_text(encoding="utf-8"))
+    return match.group(1).rstrip("/")
+
+
+def page_url(root, path):
+    base = site_url(root)
+    return f"{base}/" if path.name == "index.html" else f"{base}/{path.stem}"
+
+
+def html_pages(root=ROOT):
+    return sorted(root.glob("*.html"), key=lambda path: (path.name != "index.html", path.name))
+
+
+def make_sitemap(root=ROOT):
+    urls = "".join(f"  <url><loc>{escape(page_url(root, path))}</loc></url>\n" for path in html_pages(root))
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n'
+
+
+def make_pages_section(root=ROOT):
+    """Lists in llms.txt each page other than the landing that opts in with data-llms-content."""
+    entries = []
+    for path in html_pages(root):
+        html = path.read_text(encoding="utf-8")
+        if path.name == "index.html" or "data-llms-content" not in html:
+            continue
+        title = re.search(r"<title>(.*?)</title>", html, re.S)
+        description = re.search(r'<meta name="description" content="([^"]*)"', html)
+        label = title.group(1).split("|")[0].strip() if title else path.stem
+        detail = f": {description.group(1)}" if description else ""
+        entries.append(f"- [{label}]({page_url(root, path)}){detail}")
+    return "## Páginas\n\n" + "\n".join(entries) + "\n" if entries else ""
+
+
 def build():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
     OUTPUT.mkdir()
-    for name in ("index.html", "contacto.html", "styles.css", "assets", "fonts", "robots.txt"):
+    for name in (*(path.name for path in html_pages()), "styles.css", "assets", "fonts", "robots.txt"):
         source = ROOT / name
         target = OUTPUT / name
         if source.is_dir():
             shutil.copytree(source, target)
         else:
             shutil.copy2(source, target)
-    (OUTPUT / "llms.txt").write_text(make_markdown(), encoding="utf-8")
+    pages = make_pages_section()
+    (OUTPUT / "llms.txt").write_text(make_markdown() + ("\n" + pages if pages else ""), encoding="utf-8")
+    (OUTPUT / "sitemap.xml").write_text(make_sitemap(), encoding="utf-8")
 
 
 if __name__ == "__main__":
