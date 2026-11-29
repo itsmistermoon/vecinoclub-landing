@@ -181,12 +181,24 @@ def make_sitemap(root=ROOT):
     return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n'
 
 
+class PageOptIn(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.enabled = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "main" and "data-llms-content" in dict(attrs):
+            self.enabled = True
+
+
 def make_pages_section(root=ROOT):
     """Lists in llms.txt each page other than the landing that opts in with data-llms-content."""
     entries = []
     for path in html_pages(root):
         html = path.read_text(encoding="utf-8")
-        if path.name == "index.html" or "data-llms-content" not in html:
+        parser = PageOptIn()
+        parser.feed(html)
+        if path.name == "index.html" or not parser.enabled:
             continue
         title = re.search(r"<title>(.*?)</title>", html, re.S)
         description = re.search(r'<meta name="description" content="([^"]*)"', html)

@@ -138,6 +138,7 @@ class BuildSiteTest(unittest.TestCase):
             root = Path(tmp)
             (root / "index.html").write_text('<meta property="og:url" content="https://vecinoclub.cl/">', encoding="utf-8")
             (root / "contacto.html").write_text("<title>Contacto | VecinoClub</title>", encoding="utf-8")
+            (root / "otra.html").write_text("<!-- data-llms-content --><main></main>", encoding="utf-8")
             (root / "puntos-duplicados.html").write_text(
                 '<title>Cómo evitar puntos duplicados | VecinoClub</title>'
                 '<meta name="description" content="Cada registro lleva una clave de idempotencia.">'
