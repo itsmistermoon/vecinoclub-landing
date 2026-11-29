@@ -4,7 +4,9 @@ Landing estática de VecinoClub. Python estándar construye `dist/` y genera `ll
 
 En Vercel, usa este repositorio con **Root Directory** en `.` y producción desde `main`. Las páginas son `index.html` y `contacto.html` (servida en `/contacto` gracias a `cleanUrls` en `vercel.json`), con estilos en `styles.css`; los fondos están en `assets/`, las fuentes aprobadas autoalojadas en `fonts/`.
 
-`robots.txt` permite el rastreo normal y no menciona un sitemap porque el sitio no publica uno; tampoco restringe bots por proveedor.
+`robots.txt` permite el rastreo y apunta al `sitemap.xml` generado durante la construcción.
+Para sumar una página, agrega un archivo `.html` en la raíz; con `data-llms-content` en `<main>`, también aparece en `llms.txt`.
+`index.html` incluye JSON-LD de la organización y de la aplicación.
 
 ## Marca
 
