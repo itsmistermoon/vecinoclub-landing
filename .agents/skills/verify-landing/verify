@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Corrida aislada; siempre conserva evidencia y desmonta solo sus procesos."""
-import argparse, datetime, fcntl, functools, http.server, json, os, pathlib, socket, subprocess, sys, threading, time, tomllib, uuid
+import argparse, datetime, fcntl, functools, http.server, json, os, pathlib, signal, socket, subprocess, sys, threading, time, tomllib, uuid
 ROOT=pathlib.Path(__file__).resolve().parents[3]
 os.chdir(ROOT)
 p=argparse.ArgumentParser()
@@ -25,6 +25,8 @@ def curl(label,method='POST',data=None,origin='https://vecinoclub.cl'):
  if data is not None:cmd+=['--data',json.dumps(data)]
  r=run(cmd,capture_output=True,text=True);(out/f'{label}.status').write_text(r.stdout)
  return int(r.stdout),(out/f'{label}.headers').read_text().lower()
+def interrupted(signum,frame):raise RuntimeError(f'Interrumpido por señal {signum}')
+signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGINT,interrupted)
 try:
  lock=open(ROOT/'test-results/verify/.lock','w')
  fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -40,7 +42,14 @@ try:
  target='https://staff-staging.vecinoclub.cl/api/v1/leads' if a.api=='staging' else 'http://127.0.0.1:18342/v1/leads'
  run(['node','--input-type=module','-e',"import {apiTarget} from './.agents/skills/verify-landing/guard.mjs'; apiTarget(process.argv[1]);",target])
  for port in ([18340,18341,18342] if a.api=='local' else [18340]):
-  with socket.socket() as s:s.bind(('127.0.0.1',port))
+  # Docker libera el puerto publicado unos segundos después de detener el contenedor anterior.
+  for attempt in range(30):
+   try:
+    with socket.socket() as s:s.bind(('127.0.0.1',port))
+    break
+   except OSError:
+    if attempt==29:raise
+    time.sleep(1)
  if a.api=='local':
   loyalty=pathlib.Path(os.environ['LOYALTY_PLATFORM_DIR']).resolve()
   run(['uv','venv','--python','3.13',str(out/'venv')])
