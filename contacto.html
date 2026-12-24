@@ -4,6 +4,16 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="description" content="Cuéntanos de tu negocio y te respondemos por correo. También puedes escribirnos a contacto@vecinoclub.cl.">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Contacto | VecinoClub">
+    <meta property="og:description" content="Cuéntanos de tu negocio y te respondemos por correo. También puedes escribirnos a contacto@vecinoclub.cl.">
+    <meta property="og:url" content="https://vecinoclub.cl/contacto">
+    <meta property="og:image" content="https://vecinoclub.cl/assets/brand/vecinoclub_social_og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="VecinoClub">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://vecinoclub.cl/assets/brand/vecinoclub_social_og.png">
     <meta name="theme-color" content="#171717">
     <meta name="color-scheme" content="dark">
     <link rel="icon" href="assets/brand/vecinoclub_favicon_color.svg" type="image/svg+xml">
@@ -46,30 +56,24 @@
             </ul>
           </div>
           <div class="contact-card">
-          <form class="contact-form" id="contact-form">
+          <form class="contact-form" id="contact-form" novalidate>
             <div class="field">
-              <label for="contact-name">Nombre</label>
-              <input type="text" id="contact-name" name="name" placeholder="Juan Pérez" autocomplete="name" required data-fs-field aria-describedby="contact-name-error">
-              <span class="field-error" id="contact-name-error" data-fs-error="name">Ingresa tu nombre.</span>
-            </div>
-            <div class="field">
-              <label for="contact-email">Email</label>
-              <input type="email" id="contact-email" name="email" placeholder="juan@minegocio.cl" autocomplete="email" required data-fs-field aria-describedby="contact-email-error">
-              <span class="field-error" id="contact-email-error" role="alert" data-fs-error="email">Ingresa tu correo.</span>
+              <label for="contact-business">Nombre del negocio</label>
+              <input type="text" id="contact-business" name="business_name" placeholder="Café del Barrio" autocomplete="organization" minlength="2" maxlength="120" required aria-describedby="contact-business-error">
+              <span class="field-error" id="contact-business-error" role="alert"></span>
             </div>
             <div class="field">
-              <label for="contact-message">Mensaje</label>
-              <textarea id="contact-message" name="message" rows="5" placeholder="Cuéntanos de tu negocio" required data-fs-field aria-describedby="contact-message-error"></textarea>
-              <span class="field-error" id="contact-message-error" data-fs-error="message">Escribe tu mensaje.</span>
+              <label for="contact-email">Correo</label>
+              <input type="email" id="contact-email" name="contact_email" placeholder="hola@minegocio.cl" autocomplete="email" inputmode="email" maxlength="254" required aria-describedby="contact-email-error">
+              <span class="field-error" id="contact-email-error" role="alert"></span>
             </div>
-            <div class="hp" aria-hidden="true">
-              <label for="contact-gotcha">No completar este campo</label>
-              <input type="text" id="contact-gotcha" name="_gotcha" tabindex="-1" autocomplete="off">
+            <div class="field">
+              <label for="contact-phone">Celular</label>
+              <input type="tel" id="contact-phone" name="phone" placeholder="+56 9 1234 5678" autocomplete="tel" inputmode="tel" required aria-describedby="contact-phone-error">
+              <span class="field-error" id="contact-phone-error" role="alert"></span>
             </div>
-            <div class="form-status form-status-error" role="alert" data-fs-error>No pudimos enviar tu mensaje. Revisa los datos e inténtalo de nuevo, o escríbenos por correo.</div>
-            <div class="form-status form-status-success" role="status" data-fs-success>¡Gracias! Recibimos tu mensaje y te responderemos pronto.</div>
-            <p class="form-status form-status-sending" id="contact-sending" role="status" hidden>Enviando…</p>
-            <button class="btn outline" type="submit" data-fs-submit-btn disabled aria-disabled="true">Enviar mensaje</button>
+            <p class="form-status" id="contact-status" role="status" hidden></p>
+            <button class="btn outline" type="submit">Enviar solicitud</button>
           </form>
           <p class="contact-alt">¿Prefieres escribirnos directamente? <a href="mailto:contacto@vecinoclub.cl">contacto@vecinoclub.cl</a></p>
           </div>
@@ -78,54 +82,6 @@
 
       <footer><span>© VecinoClub</span><span>Fidelización para comercios locales de Chile</span></footer>
     </div>
-    <script>
-      const contactForm = document.getElementById('contact-form');
-      const contactSending = document.getElementById('contact-sending');
-      const contactSubmit = contactForm.querySelector('[data-fs-submit-btn]');
-      let sending = false;
-      const syncSubmit = () => {
-        const complete = contactForm.elements.name.value.trim() && contactForm.elements.email.checkValidity() && contactForm.elements.message.value.trim();
-        const disabled = sending || !complete;
-        if (contactSubmit.disabled !== disabled) contactSubmit.disabled = disabled;
-        contactSubmit.setAttribute('aria-disabled', disabled);
-      };
-      const setSending = (value) => {
-        sending = value;
-        contactSending.hidden = !sending;
-        contactSubmit.textContent = sending ? 'Enviando…' : 'Enviar mensaje';
-        syncSubmit();
-      };
-      const emailInput = contactForm.elements.email;
-      const emailError = document.getElementById('contact-email-error');
-      const setEmailInvalid = (invalid) => {
-        if (invalid) {
-          emailError.textContent = emailInput.value.trim() ? 'Ingresa un correo válido.' : 'Ingresa tu correo.';
-          if (emailInput.getAttribute('aria-invalid') !== 'true') {
-            emailInput.setAttribute('aria-invalid', 'true');
-            emailInput.classList.remove('is-shaking');
-            void emailInput.offsetWidth;
-            emailInput.classList.add('is-shaking');
-          }
-        } else {
-          emailInput.removeAttribute('aria-invalid');
-        }
-      };
-      emailInput.addEventListener('animationend', () => emailInput.classList.remove('is-shaking'));
-      emailInput.addEventListener('blur', () => setEmailInvalid(!emailInput.checkValidity()));
-      emailInput.addEventListener('input', () => { if (emailInput.checkValidity()) setEmailInvalid(false); });
-      contactForm.addEventListener('input', syncSubmit);
-      new MutationObserver(syncSubmit).observe(contactSubmit, { attributes: true, attributeFilter: ['disabled'] });
-      window.formspree = window.formspree || function () { (formspree.q = formspree.q || []).push(arguments); };
-      formspree('initForm', {
-        formElement: contactForm,
-        formId: 'xljdyqpe',
-        useDefaultStyles: false,
-        onSubmit: () => setSending(true),
-        onSuccess: () => { contactForm.reset(); setSending(false); },
-        onError: () => setSending(false),
-        onFailure: () => setSending(false)
-      });
-    </script>
-    <script src="https://unpkg.com/@formspree/ajax@1" defer></script>
+    <script type="module" src="assets/contact-form.mjs"></script>
   </body>
 </html>
