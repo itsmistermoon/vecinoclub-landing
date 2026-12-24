@@ -1,0 +1,10 @@
+{
+ "private": true,
+ "scripts": {
+  "verify:landing": ".agents/skills/verify-landing/verify",
+  "test:guard": "node --test .agents/skills/verify-landing/guard.test.mjs"
+ },
+ "devDependencies": {
+  "@playwright/test": "1.64.0"
+ }
+}

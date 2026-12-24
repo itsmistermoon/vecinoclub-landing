@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Corrida aislada; siempre conserva evidencia y desmonta solo sus procesos."""
+import argparse, datetime, fcntl, functools, http.server, json, os, pathlib, signal, socket, subprocess, sys, threading, time, tomllib, uuid
+ROOT=pathlib.Path(__file__).resolve().parents[3]
+os.chdir(ROOT)
+p=argparse.ArgumentParser()
+p.add_argument('--api',choices=['staging','local'],required=True)
+p.add_argument('--no-browser',action='store_true',help='Registra explícitamente navegador pendiente')
+a=p.parse_args()
+out=ROOT/'test-results/verify'/datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f');out.mkdir(parents=True)
+processes=[];container=None;summary={'api':a.api,'findings':[],'not_tested':[],'valid_submissions':0};env=os.environ.copy()
+def run(cmd,**kw):
+ return subprocess.run(cmd,check=True,**kw)
+def ready(port):
+ for _ in range(60):
+  try:
+   with socket.create_connection(('127.0.0.1',port),timeout=.5): return
+  except OSError:
+   if any(proc.poll() is not None for proc in processes):raise RuntimeError('Backend terminó antes de iniciar; revisar backend.log')
+   time.sleep(.5)
+ raise RuntimeError(f'Puerto {port} no disponible')
+def curl(label,method='POST',data=None,origin='https://vecinoclub.cl'):
+ cmd=['curl','--silent','--show-error','--max-time','30','--max-redirs','0','-X',method,target,'-H',f'Origin: {origin}','-H','Content-Type: application/json','-D',str(out/f'{label}.headers'),'-o',str(out/f'{label}.body'),'-w','%{http_code}']
+ if method=='OPTIONS':cmd+=['-H','Access-Control-Request-Method: POST','-H','Access-Control-Request-Headers: content-type']
+ if data is not None:cmd+=['--data',json.dumps(data)]
+ r=run(cmd,capture_output=True,text=True);(out/f'{label}.status').write_text(r.stdout)
+ return int(r.stdout),(out/f'{label}.headers').read_text().lower()
+def interrupted(signum,frame):raise RuntimeError(f'Interrumpido por señal {signum}')
+signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGINT,interrupted)
+try:
+ lock=open(ROOT/'test-results/verify/.lock','w')
+ fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+ run(['node','--test','.agents/skills/verify-landing/guard.test.mjs'])
+ run(['python3','scripts/build-site.py'])
+ pages=sorted(str(f.relative_to(ROOT/'dist')) for f in (ROOT/'dist').rglob('*.html'));(out/'pages.json').write_text(json.dumps(pages))
+ config=json.loads((ROOT/'vercel.json').read_text())
+ if not config.get('headers'):summary['findings'].append('vercel.json no declara headers de seguridad ni CSP')
+ for name in ['robots.txt','sitemap.xml','llms.txt']:
+  f=ROOT/'dist'/name
+  if not f.exists() or not f.read_text().strip():summary['findings'].append(f'{name} ausente o vacío')
+ (out/'declared-headers.json').write_text(json.dumps(config.get('headers',[]),indent=2))
+ target='https://staff-staging.vecinoclub.cl/api/v1/leads' if a.api=='staging' else 'http://127.0.0.1:18342/v1/leads'
+ run(['node','--input-type=module','-e',"import {apiTarget} from './.agents/skills/verify-landing/guard.mjs'; apiTarget(process.argv[1]);",target])
+ for port in ([18340,18341,18342] if a.api=='local' else [18340]):
+  # Docker libera el puerto publicado unos segundos después de detener el contenedor anterior.
+  for attempt in range(30):
+   try:
+    with socket.socket() as s:s.bind(('127.0.0.1',port))
+    break
+   except OSError:
+    if attempt==29:raise
+    time.sleep(1)
+ if a.api=='local':
+  loyalty=pathlib.Path(os.environ['LOYALTY_PLATFORM_DIR']).resolve()
+  run(['uv','venv','--python','3.13',str(out/'venv')])
+  python=out/'venv/bin/python'
+  with open(out/'dependencies.log','w') as deps:
+   requirements=tomllib.loads((loyalty/'backend/pyproject.toml').read_text())['project']['dependencies']
+   run(['uv','pip','install','--python',str(python),*requirements],stdout=deps,stderr=deps)
+  container='verify-landing-'+uuid.uuid4().hex[:12]
+  run(['docker','run','--rm','-d','--name',container,'-p','127.0.0.1:18341:8000','amazon/dynamodb-local','-jar','DynamoDBLocal.jar','-sharedDb','-inMemory'],stdout=subprocess.DEVNULL)
+  ready(18341)
+  env.update(PYTHONPATH=str(loyalty/'backend'),ENVIRONMENT='dev',AWS_ACCESS_KEY_ID='local',AWS_SECRET_ACCESS_KEY='local',AWS_SESSION_TOKEN='',AWS_DEFAULT_REGION='us-east-1',AWS_EC2_METADATA_DISABLED='true',DYNAMODB_ENDPOINT='http://127.0.0.1:18341',TABLE_NAME='verify-landing',NOTIFICATION_EMAIL='',MAIL_FROM_ADDRESS='',TELEGRAM_QUEUE_URL='',TELEGRAM_BOT_TOKEN='')
+  bootstrap="""import boto3,time
+c=boto3.client('dynamodb',endpoint_url='http://127.0.0.1:18341',region_name='us-east-1')
+for attempt in range(40):
+ try:
+  c.create_table(TableName='verify-landing',KeySchema=[{'AttributeName':'pk','KeyType':'HASH'},{'AttributeName':'sk','KeyType':'RANGE'}],AttributeDefinitions=[{'AttributeName':'pk','AttributeType':'S'},{'AttributeName':'sk','AttributeType':'S'}],BillingMode='PAY_PER_REQUEST');break
+ except c.exceptions.ResourceInUseException:break
+ except Exception:
+  if attempt==39:raise
+  time.sleep(.5)
+"""
+  run([str(python),'-c',bootstrap],env=env,cwd=out)
+  log=open(out/'backend.log','w')
+  processes.append(subprocess.Popen([str(python),'-m','uvicorn','app.main:app','--host','127.0.0.1','--port','18342'],env=env,cwd=out,stdout=log,stderr=log));ready(18342)
+ handler=functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(ROOT/'dist'))
+ class Handler(http.server.SimpleHTTPRequestHandler):
+  def __init__(self,*args,**kwargs):super().__init__(*args,directory=str(ROOT/'dist'),**kwargs)
+  def do_GET(self):
+   from urllib.parse import urlsplit
+   path=urlsplit(self.path).path
+   if not pathlib.Path(path).suffix and path!='/' and (ROOT/'dist'/f'{path.lstrip("/")}.html').exists():self.path=path+'.html'
+   super().do_GET()
+  def log_message(self,*args):pass
+ server=http.server.ThreadingHTTPServer(('127.0.0.1',18340),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+ failures=[]
+ for i,origin in enumerate(['https://vecinoclub.cl','https://www.vecinoclub.cl','https://ajeno.example']):
+  code,headers=curl(f'curl-cors-{i}','OPTIONS',origin=origin)
+  allowed=f'access-control-allow-origin: {origin}' in headers
+  if (i<2 and (code not in [200,204] or not allowed)) or (i==2 and allowed):failures.append(f'CORS {origin}: {code}')
+ code,_=curl('curl-invalid',data={})
+ if code!=422:failures.append(f'Validación: esperado 422, recibido {code}')
+ payload={'business_name':'verify-landing '+out.name,'contact_email':f'verify-landing-{uuid.uuid4().hex}@example.com','phone':'912345678'}
+ summary['valid_submissions']=1
+ code,_=curl('curl-valid',data=payload)
+ if code!=201:failures.append(f'Envío válido: esperado 201, recibido {code}')
+ if a.no_browser:summary['not_tested'].append('No se probó de punta a punta el navegador (--no-browser)')
+ else:
+  browserenv={**env,'VERIFY_API':target,'VERIFY_EVIDENCE':str(out)}
+  r=subprocess.run(['npx','playwright','test','--config=.agents/skills/verify-landing/playwright.config.mjs'],env=browserenv)
+  if r.returncode:failures.append('Playwright falló; revisar results.json')
+ summary['failures']=failures
+ if failures:raise RuntimeError('; '.join(failures))
+ summary['status']='passed-with-pending' if a.no_browser else 'passed'
+except Exception as e:
+ summary['status']='failed';summary['error']=str(e)
+finally:
+ for proc in processes:
+  proc.terminate()
+  try:proc.wait(timeout=10)
+  except subprocess.TimeoutExpired:proc.kill();proc.wait()
+ if container:subprocess.run(['docker','stop',container],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ (out/'summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2))
+ if not (out/'results.json').exists():(out/'results.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2))
+ print(f'Evidencia: {out}')
+ print(json.dumps(summary,ensure_ascii=False,indent=2))
+sys.exit(1 if summary['status']=='failed' else 0)
